@@ -161,6 +161,38 @@ fn drive_estimates_and_confidence_follow_minute_boundaries_and_speed() {
 }
 
 #[test]
+fn travel_does_not_flag_gap_that_fits_fractional_drive_estimate() {
+    let miles = equator_sightings(0).2 * 2.0;
+    let mph = miles / (60.25 / 60.0);
+    let (a, b, _) = equator_sightings(60 * 60 + 30);
+
+    let conflicts = detect_conflicts_at(&[a, b], 0, mph);
+
+    assert!(
+        conflicts.is_empty(),
+        "60.5 minutes fits a 60.25-minute drive: {conflicts:?}"
+    );
+}
+
+#[test]
+fn travel_confidence_uses_fractional_elapsed_minutes() {
+    let miles = equator_sightings(0).2 * 2.0;
+    let mph = miles / (121.0 / 60.0);
+    let (a, b, _) = equator_sightings(60 * 60 + 30);
+
+    let conflicts = detect_conflicts_at(&[a, b], 0, mph);
+
+    assert!(matches!(
+        &conflicts[..],
+        [Conflict::ImpossibleTravel {
+            required_minutes: Some(121),
+            confidence: Confidence::Medium,
+            ..
+        }]
+    ));
+}
+
+#[test]
 fn partial_coordinates_and_nonpositive_speeds_keep_window_without_drive_estimate() {
     let (a, b, _) = equator_sightings(10 * 60);
 

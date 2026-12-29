@@ -62,6 +62,28 @@ impl Store {
         Ok(())
     }
 
+    pub fn add_event(&mut self, event: Event, path: &Path) -> Result<()> {
+        if event.description.trim().is_empty() || event.source.trim().is_empty() {
+            bail!("description and source must not be empty");
+        }
+        if event.lat.is_some_and(|lat| !(-90.0..=90.0).contains(&lat)) {
+            bail!("lat must be a finite number between -90 and 90");
+        }
+        if event
+            .lon
+            .is_some_and(|lon| !(-180.0..=180.0).contains(&lon))
+        {
+            bail!("lon must be a finite number between -180 and 180");
+        }
+
+        self.events.push(event);
+        if let Err(error) = self.save(path) {
+            self.events.pop();
+            return Err(error);
+        }
+        Ok(())
+    }
+
     /// Events sorted chronologically (stable, ties broken by insertion order).
     pub fn sorted_events(&self) -> Vec<Event> {
         let mut events = self.events.clone();
@@ -157,14 +179,16 @@ pub fn detect_conflicts_at(events: &[Event], window_minutes: i64, mph: f64) -> V
                 }
                 let required = travel_minutes(a, b, mph);
                 let gap_minutes = gap.num_minutes();
+                let elapsed_minutes = gap.num_seconds() as f64 / 60.0
+                    + f64::from(gap.subsec_nanos()) / 60_000_000_000.0;
                 let window_hit = match window {
                     Some(w) => gap < w,
                     None => window_minutes > 0,
                 };
-                let travel_hit = required.is_some_and(|need| gap_minutes < need);
+                let travel_hit = required.is_some_and(|need| elapsed_minutes < need);
                 if window_hit || travel_hit {
                     let confidence = match required {
-                        Some(need) if gap_minutes * 2 < need => Confidence::High,
+                        Some(need) if elapsed_minutes * 2.0 < need => Confidence::High,
                         _ => Confidence::Medium,
                     };
                     conflicts.push(Conflict::ImpossibleTravel {
@@ -172,7 +196,7 @@ pub fn detect_conflicts_at(events: &[Event], window_minutes: i64, mph: f64) -> V
                         first: a.clone(),
                         second: b.clone(),
                         gap_minutes,
-                        required_minutes: required,
+                        required_minutes: required.map(|mins| mins.ceil() as i64),
                         confidence,
                     });
                 }
@@ -290,7 +314,7 @@ fn parse_coord(
 }
 
 /// Minutes to drive between two sightings at `mph`, when both have coordinates.
-fn travel_minutes(a: &Event, b: &Event, mph: f64) -> Option<i64> {
+fn travel_minutes(a: &Event, b: &Event, mph: f64) -> Option<f64> {
     if !mph.is_finite() || mph <= 0.0 {
         return None;
     }
@@ -300,7 +324,7 @@ fn travel_minutes(a: &Event, b: &Event, mph: f64) -> Option<i64> {
     if !miles.is_finite() {
         return None;
     }
-    Some(((miles / mph) * 60.0).ceil() as i64)
+    Some((miles / mph) * 60.0)
 }
 
 fn haversine_miles(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {

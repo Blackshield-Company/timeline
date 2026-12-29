@@ -146,6 +146,80 @@ fn store_save_failure_reports_destination_without_partial_file() {
 }
 
 #[test]
+fn store_add_event_rejects_invalid_events_without_mutating_or_saving() {
+    let dir = TestDir::new("store-add-validation");
+    let path = dir.path("timeline.json");
+    let invalid = [
+        ("blank description", "   ", "log", Some(0.0), Some(0.0)),
+        ("blank source", "Sighting", "\t", Some(0.0), Some(0.0)),
+        ("NaN latitude", "Sighting", "log", Some(f64::NAN), Some(0.0)),
+        (
+            "infinite latitude",
+            "Sighting",
+            "log",
+            Some(f64::INFINITY),
+            Some(0.0),
+        ),
+        ("high latitude", "Sighting", "log", Some(90.1), Some(0.0)),
+        ("low latitude", "Sighting", "log", Some(-90.1), Some(0.0)),
+        (
+            "NaN longitude",
+            "Sighting",
+            "log",
+            Some(0.0),
+            Some(f64::NAN),
+        ),
+        (
+            "infinite longitude",
+            "Sighting",
+            "log",
+            Some(0.0),
+            Some(f64::NEG_INFINITY),
+        ),
+        ("high longitude", "Sighting", "log", Some(0.0), Some(180.1)),
+        ("low longitude", "Sighting", "log", Some(0.0), Some(-180.1)),
+    ];
+
+    for (label, description, source, lat, lon) in invalid {
+        let mut store = Store::default();
+        let mut event = sample_event("2026-09-18T09:00:00Z", description);
+        event.source = source.to_string();
+        event.lat = lat;
+        event.lon = lon;
+
+        let result = store.add_event(event, &path);
+
+        assert!(result.is_err(), "{label} was accepted");
+        assert!(store.events.is_empty(), "{label} remained in memory");
+        assert!(!path.exists(), "{label} created a store file");
+    }
+
+    let mut store = Store::default();
+    let mut valid = sample_event("2026-09-18T09:00:00Z", "Boundary sighting");
+    valid.lat = Some(-90.0);
+    valid.lon = Some(180.0);
+    store.add_event(valid.clone(), &path).unwrap();
+    assert_eq!(store.events, vec![valid.clone()]);
+    assert_eq!(Store::load(&path).unwrap().events, vec![valid]);
+}
+
+#[test]
+fn store_add_event_save_failure_rolls_back_new_event() {
+    let dir = TestDir::new("store-add-rollback");
+    let path = dir.path("missing-parent/timeline.json");
+    let original = sample_event("2026-09-18T09:00:00Z", "Existing");
+    let mut store = Store {
+        events: vec![original.clone()],
+    };
+
+    let result = store.add_event(sample_event("2026-09-18T10:00:00Z", "Unsaved"), &path);
+
+    assert!(result.is_err());
+    assert_eq!(store.events, vec![original]);
+    assert!(!path.exists());
+}
+
+#[test]
 fn sorted_events_is_stable_non_mutating_and_returns_independent_values() {
     let mut store = Store {
         events: vec![

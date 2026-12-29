@@ -25,10 +25,6 @@ fn lock(state: &Mutex<Desk>) -> Result<std::sync::MutexGuard<'_, Desk>, String> 
     state.lock().map_err(|e| e.to_string())
 }
 
-fn save(desk: &Desk) -> Result<(), String> {
-    desk.store.save(&desk.path).map_err(|e| e.to_string())
-}
-
 #[tauri::command]
 fn store_path(state: tauri::State<'_, Mutex<Desk>>) -> Result<String, String> {
     Ok(lock(&state)?.path.display().to_string())
@@ -51,8 +47,7 @@ fn add_event(
     lon: Option<f64>,
 ) -> Result<Vec<Event>, String> {
     let at = parse_timestamp(&at).map_err(|e| e.to_string())?;
-    let mut desk = lock(&state)?;
-    desk.store.events.push(Event {
+    let event = Event {
         at,
         description: description.trim().to_string(),
         source: source.trim().to_string(),
@@ -60,8 +55,12 @@ fn add_event(
         location: location.filter(|s| !s.trim().is_empty()),
         lat,
         lon,
-    });
-    save(&desk)?;
+    };
+    let mut desk = lock(&state)?;
+    let desk = &mut *desk;
+    desk.store
+        .add_event(event, &desk.path)
+        .map_err(|e| e.to_string())?;
     Ok(desk.store.sorted_events())
 }
 
