@@ -225,27 +225,27 @@ pub fn import_csv(path: &Path) -> Result<Vec<Event>> {
     let mut events = Vec::new();
     for (idx, record) in reader.records().enumerate() {
         let record = record.with_context(|| format!("bad CSV record at line {}", idx + 2))?;
+        let line = record.position().map_or(idx as u64 + 2, |p| p.line());
         let at_raw = record.get(0).unwrap_or("").trim();
         let description = record.get(1).unwrap_or("").trim().to_string();
         let source = record.get(2).unwrap_or("").trim().to_string();
         let subject = non_empty(record.get(3));
         let location = non_empty(record.get(4));
         if at_raw.is_empty() || description.is_empty() || source.is_empty() {
-            bail!(
-                "CSV line {}: 'at', 'desc' and 'source' columns are required",
-                idx + 2
-            );
+            bail!("CSV line {line}: 'at', 'desc' and 'source' columns are required");
         }
         let at = parse_timestamp(at_raw)
-            .with_context(|| format!("CSV line {}: invalid 'at' value", idx + 2))?;
+            .with_context(|| format!("CSV line {line}: invalid 'at' value"))?;
+        let lat = parse_coord(record.get(5), "lat", -90.0..=90.0, line)?;
+        let lon = parse_coord(record.get(6), "lon", -180.0..=180.0, line)?;
         events.push(Event {
             at,
             description,
             source,
             subject,
             location,
-            lat: parse_coord(record.get(5)),
-            lon: parse_coord(record.get(6)),
+            lat,
+            lon,
         });
     }
     Ok(events)
@@ -258,8 +258,21 @@ fn non_empty(field: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
-fn parse_coord(field: Option<&str>) -> Option<f64> {
-    field.map(str::trim).filter(|s| !s.is_empty())?.parse().ok()
+fn parse_coord(
+    field: Option<&str>,
+    name: &str,
+    range: std::ops::RangeInclusive<f64>,
+    line: u64,
+) -> Result<Option<f64>> {
+    let Some(raw) = field.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let value = raw
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && range.contains(v))
+        .with_context(|| format!("CSV line {line}: invalid '{name}' value '{raw}'"))?;
+    Ok(Some(value))
 }
 
 /// Minutes to drive between two sightings at `mph`, when both have coordinates.

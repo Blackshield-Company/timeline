@@ -144,6 +144,66 @@ fn csv_import_allows_optional_trailing_coordinate_columns() {
 }
 
 #[test]
+fn csv_import_rejects_invalid_coordinates_instead_of_dropping_them() {
+    let dir = TestDir::new("csv-bad-coords");
+    for (name, lat, lon) in [
+        ("text.csv", "not-a-number", "-80.0"),
+        ("nan.csv", "NaN", "-80.0"),
+        ("inf.csv", "36.0", "inf"),
+        ("lat-range.csv", "91.5", "-80.0"),
+        ("lon-range.csv", "36.0", "-181"),
+    ] {
+        let path = dir.path(name);
+        std::fs::write(
+            &path,
+            format!(
+                "at,desc,source,subject,location,lat,lon\n2026-09-18T09:00:00Z,Sighting,phone,Alex,Dockside,{lat},{lon}\n"
+            ),
+        )
+        .unwrap();
+        let err = import_csv(&path).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("CSV line 2"),
+            "expected line-numbered coordinate error for {name}, got: {msg}"
+        );
+    }
+
+    let ok_path = dir.path("bounds.csv");
+    std::fs::write(
+        &ok_path,
+        "at,desc,source,subject,location,lat,lon\n\
+         2026-09-18T09:00:00Z,North pole,phone,Alex,Arctic,90.0,180.0\n\
+         2026-09-18T10:00:00Z,South pole,phone,Alex,Antarctic,-90.0,-180.0\n",
+    )
+    .unwrap();
+    let events = import_csv(&ok_path).unwrap();
+    assert_eq!(events[0].lat, Some(90.0));
+    assert_eq!(events[1].lon, Some(-180.0));
+}
+
+#[test]
+fn csv_import_reports_physical_line_numbers_with_blank_and_multiline_rows() {
+    let dir = TestDir::new("csv-line-numbers");
+    let path = dir.path("multiline.csv");
+    std::fs::write(
+        &path,
+        "at,desc,source,subject,location\n\
+         \n\
+         2026-09-18T09:00:00Z,\"Valid event\n\
+         spanning two lines\",phone,Alex,Dockside\n\
+         not-a-date,Bad timestamp,phone,Alex,Dockside\n",
+    )
+    .unwrap();
+    let err = import_csv(&path).unwrap_err();
+    let msg = format!("{err:#}");
+    assert!(
+        msg.contains("CSV line 5"),
+        "expected physical line 5 in error, got: {msg}"
+    );
+}
+
+#[test]
 fn conflicts_flag_impossible_travel() {
     // Same fictional subject at two different fictional locations 10 minutes apart.
     let events = vec![
