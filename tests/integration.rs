@@ -378,3 +378,78 @@ fn same_place_ignoring_case_is_not_a_conflict() {
     ];
     assert!(detect_conflicts(&events, 30).is_empty());
 }
+
+#[test]
+fn antipodal_sightings_do_not_produce_zero_minute_drive_estimates() {
+    let mut first = event(
+        "2026-09-18T09:00:00Z",
+        "Sighting one",
+        "sensor a",
+        Some("Alex Merren"),
+        Some("South Dock"),
+    );
+    first.lat = Some(-58.051393000000004);
+    first.lon = Some(-23.542221000000012);
+    let mut second = event(
+        "2026-09-18T10:00:00Z",
+        "Sighting two",
+        "sensor b",
+        Some("Alex Merren"),
+        Some("North Station"),
+    );
+    second.lat = Some(58.051393080900006);
+    second.lon = Some(156.45777901239998);
+
+    let conflicts = timeline::detect_conflicts_at(&[first, second], 30, 45.0);
+    let Some(Conflict::ImpossibleTravel {
+        required_minutes,
+        confidence,
+        gap_minutes,
+        ..
+    }) = conflicts.first()
+    else {
+        panic!("antipodal sightings one hour apart must be flagged: {conflicts:?}");
+    };
+    let required = required_minutes.expect("coordinates present");
+    assert!(
+        required > 10_000,
+        "expected a multi-hour drive estimate, got {required} minutes (gap {gap_minutes})"
+    );
+    assert_eq!(*confidence, Confidence::High);
+}
+
+#[test]
+fn non_finite_speed_does_not_produce_zero_minute_drive_estimates() {
+    let mut first = event(
+        "2026-09-18T09:00:00Z",
+        "Sighting one",
+        "sensor a",
+        Some("Alex Merren"),
+        Some("Dockside"),
+    );
+    first.lat = Some(36.0);
+    first.lon = Some(-80.0);
+    let mut second = event(
+        "2026-09-18T09:10:00Z",
+        "Sighting two",
+        "sensor b",
+        Some("Alex Merren"),
+        Some("Ridgeline Pass"),
+    );
+    second.lat = Some(36.5);
+    second.lon = Some(-80.0);
+
+    for mph in [f64::NAN, f64::INFINITY] {
+        let conflicts = timeline::detect_conflicts_at(&[first.clone(), second.clone()], 30, mph);
+        let Some(Conflict::ImpossibleTravel {
+            required_minutes, ..
+        }) = conflicts.first()
+        else {
+            panic!("flat window should still flag pair at mph={mph}");
+        };
+        assert_eq!(
+            *required_minutes, None,
+            "non-finite speed {mph} must not yield a drive estimate"
+        );
+    }
+}

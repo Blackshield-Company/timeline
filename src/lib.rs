@@ -277,12 +277,15 @@ fn parse_coord(
 
 /// Minutes to drive between two sightings at `mph`, when both have coordinates.
 fn travel_minutes(a: &Event, b: &Event, mph: f64) -> Option<i64> {
-    if mph <= 0.0 {
+    if !mph.is_finite() || mph <= 0.0 {
         return None;
     }
     let (lat1, lon1) = (a.lat?, a.lon?);
     let (lat2, lon2) = (b.lat?, b.lon?);
     let miles = haversine_miles(lat1, lon1, lat2, lon2);
+    if !miles.is_finite() {
+        return None;
+    }
     Some(((miles / mph) * 60.0).ceil() as i64)
 }
 
@@ -290,7 +293,8 @@ fn haversine_miles(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     let radius = 3958.8;
     let dlat = (lat2 - lat1).to_radians();
     let dlon = (lon2 - lon1).to_radians();
-    let a = (dlat / 2.0).sin().powi(2)
-        + lat1.to_radians().cos() * lat2.to_radians().cos() * (dlon / 2.0).sin().powi(2);
+    let a = ((dlat / 2.0).sin().powi(2)
+        + lat1.to_radians().cos() * lat2.to_radians().cos() * (dlon / 2.0).sin().powi(2))
+    .clamp(0.0, 1.0);
     radius * 2.0 * a.sqrt().asin()
 }
