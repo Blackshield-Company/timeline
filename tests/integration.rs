@@ -610,3 +610,175 @@ fn extreme_window_minutes_does_not_overflow_or_panic() {
     assert_eq!(detect_conflicts(&events, i64::MAX).len(), 1);
     assert!(detect_conflicts(&events, i64::MIN).is_empty());
 }
+
+fn run_cli(dir: &TestDir, args: &[&str]) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_timeline"))
+        .args(args)
+        .current_dir(&dir.0)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn cli_add_rejects_blank_required_fields_and_invalid_coordinates() {
+    let dir = TestDir::new("cli-add-validation");
+    assert!(run_cli(&dir, &["init"]).status.success());
+
+    let bad_args: &[&[&str]] = &[
+        &[
+            "add",
+            "--at",
+            "2026-09-18T09:00:00Z",
+            "--desc",
+            "   ",
+            "--source",
+            "log",
+        ],
+        &[
+            "add",
+            "--at",
+            "2026-09-18T09:00:00Z",
+            "--desc",
+            "Sighting",
+            "--source",
+            "",
+        ],
+        &[
+            "add",
+            "--at",
+            "2026-09-18T09:00:00Z",
+            "--desc",
+            "Sighting",
+            "--source",
+            "log",
+            "--lat",
+            "NaN",
+        ],
+        &[
+            "add",
+            "--at",
+            "2026-09-18T09:00:00Z",
+            "--desc",
+            "Sighting",
+            "--source",
+            "log",
+            "--lat",
+            "95",
+        ],
+        &[
+            "add",
+            "--at",
+            "2026-09-18T09:00:00Z",
+            "--desc",
+            "Sighting",
+            "--source",
+            "log",
+            "--lon",
+            "-180.5",
+        ],
+        &[
+            "add",
+            "--at",
+            "2026-09-18T09:00:00Z",
+            "--desc",
+            "Sighting",
+            "--source",
+            "log",
+            "--lon",
+            "inf",
+        ],
+    ];
+    for args in bad_args {
+        let out = run_cli(&dir, args);
+        assert!(
+            !out.status.success(),
+            "expected add to fail for args {args:?}, succeeded with stdout: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
+    let store = Store::load(&dir.path("timeline.json")).unwrap();
+    assert!(store.events.is_empty());
+
+    let ok = run_cli(
+        &dir,
+        &[
+            "add",
+            "--at",
+            "2026-09-18T09:00:00Z",
+            "--desc",
+            "  Seen near pier  ",
+            "--source",
+            "  patrol log  ",
+            "--subject",
+            "   ",
+            "--location",
+            "",
+            "--lat",
+            "90",
+            "--lon",
+            "-180",
+        ],
+    );
+    assert!(
+        ok.status.success(),
+        "valid add failed: {}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+
+    let store = Store::load(&dir.path("timeline.json")).unwrap();
+    assert_eq!(store.events.len(), 1);
+    let ev = &store.events[0];
+    assert_eq!(ev.description, "Seen near pier");
+    assert_eq!(ev.source, "patrol log");
+    assert_eq!(ev.subject, None);
+    assert_eq!(ev.location, None);
+    assert_eq!(ev.lat, Some(90.0));
+    assert_eq!(ev.lon, Some(-180.0));
+
+    let ok_negative = run_cli(
+        &dir,
+        &[
+            "add",
+            "--at",
+            "2026-09-18T10:00:00Z",
+            "--desc",
+            "Southern sighting",
+            "--source",
+            "camera",
+            "--lat",
+            "-33.86",
+            "--lon",
+            "151.21",
+        ],
+    );
+    assert!(
+        ok_negative.status.success(),
+        "space-separated negative latitude failed: {}",
+        String::from_utf8_lossy(&ok_negative.stderr)
+    );
+
+    let ok_neg_lon = run_cli(
+        &dir,
+        &[
+            "add",
+            "--at",
+            "2026-09-18T11:00:00Z",
+            "--desc",
+            "Western sighting",
+            "--source",
+            "camera",
+            "--lon",
+            "-80.5",
+        ],
+    );
+    assert!(
+        ok_neg_lon.status.success(),
+        "space-separated negative longitude failed: {}",
+        String::from_utf8_lossy(&ok_neg_lon.stderr)
+    );
+
+    let store = Store::load(&dir.path("timeline.json")).unwrap();
+    assert_eq!(store.events.len(), 3);
+    assert_eq!(store.events[1].lat, Some(-33.86));
+    assert_eq!(store.events[2].lon, Some(-80.5));
+}

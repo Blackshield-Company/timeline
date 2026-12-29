@@ -47,11 +47,11 @@ enum Commands {
         location: Option<String>,
 
         /// Optional latitude, decimal degrees.
-        #[arg(long)]
+        #[arg(long, allow_negative_numbers = true)]
         lat: Option<f64>,
 
         /// Optional longitude, decimal degrees.
-        #[arg(long)]
+        #[arg(long, allow_negative_numbers = true)]
         lon: Option<f64>,
     },
 
@@ -123,6 +123,27 @@ fn main() -> Result<()> {
             lon,
         } => {
             let at = parse_timestamp(&at).context("invalid --at value")?;
+            let desc = desc.trim().to_string();
+            let source = source.trim().to_string();
+            if desc.is_empty() || source.is_empty() {
+                bail!("--desc and --source must not be empty");
+            }
+            if let Some(lat) = lat {
+                if !(-90.0..=90.0).contains(&lat) {
+                    bail!("--lat must be a finite number between -90 and 90");
+                }
+            }
+            if let Some(lon) = lon {
+                if !(-180.0..=180.0).contains(&lon) {
+                    bail!("--lon must be a finite number between -180 and 180");
+                }
+            }
+            let subject = subject
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let location = location
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
             let mut store = require_store()?;
             store.events.push(Event {
                 at,
