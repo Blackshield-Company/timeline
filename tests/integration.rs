@@ -3,10 +3,37 @@
 
 use chrono::TimeZone;
 use chrono::Utc;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use timeline::{
     detect_conflicts, import_csv, parse_timestamp, render_markdown, Confidence, Conflict, Event,
     Store,
 };
+
+struct TestDir(PathBuf);
+
+impl TestDir {
+    fn new(name: &str) -> Self {
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "timeline-test-{}-{name}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).ok();
+    }
+}
 
 fn event(
     at: &str,
@@ -79,6 +106,41 @@ fn csv_import_parses_all_columns() {
     );
     // Empty location column becomes None.
     assert_eq!(events[1].location, None);
+}
+
+#[test]
+fn csv_import_allows_optional_trailing_coordinate_columns() {
+    let dir = TestDir::new("csv-flexible");
+
+    let extra_path = dir.path("extra-coords.csv");
+    std::fs::write(
+        &extra_path,
+        "at,desc,source,subject,location\n\
+         2026-09-18T09:00:00Z,No coords,phone records,Alex Merren,Dockside\n\
+         2026-09-18T09:30:00Z,With coords,camera,Alex Merren,Ridgeline Pass,36.0,-80.5\n",
+    )
+    .unwrap();
+    let events = import_csv(&extra_path).unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].lat, None);
+    assert_eq!(events[0].lon, None);
+    assert_eq!(events[1].lat, Some(36.0));
+    assert_eq!(events[1].lon, Some(-80.5));
+
+    let omitted_trailing_path = dir.path("omitted-trailing.csv");
+    std::fs::write(
+        &omitted_trailing_path,
+        "at,desc,source,subject,location,lat,lon\n\
+         2026-09-18T09:00:00Z,Missing trailing fields,phone records,Alex Merren,Dockside\n\
+         2026-09-18T09:30:00Z,Present fields,camera,Alex Merren,Ridgeline Pass,40.0,-81.0\n",
+    )
+    .unwrap();
+    let events = import_csv(&omitted_trailing_path).unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].lat, None);
+    assert_eq!(events[0].lon, None);
+    assert_eq!(events[1].lat, Some(40.0));
+    assert_eq!(events[1].lon, Some(-81.0));
 }
 
 #[test]

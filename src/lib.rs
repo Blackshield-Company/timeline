@@ -218,7 +218,9 @@ pub fn render_markdown(events: &[Event], title: &str) -> String {
 
 /// Parse a CSV file with columns `at,desc,source,subject,location`.
 pub fn import_csv(path: &Path) -> Result<Vec<Event>> {
-    let mut reader = csv::Reader::from_path(path)
+    let mut reader = csv::ReaderBuilder::new()
+        .flexible(true)
+        .from_path(path)
         .with_context(|| format!("failed to open CSV {}", path.display()))?;
     let mut events = Vec::new();
     for (idx, record) in reader.records().enumerate() {
