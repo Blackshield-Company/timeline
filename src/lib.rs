@@ -131,39 +131,51 @@ pub fn detect_conflicts_at(events: &[Event], window_minutes: i64, mph: f64) -> V
     let mut by_subject: HashMap<&str, Vec<&Event>> = HashMap::new();
     for e in events {
         if let Some(subject) = e.subject.as_deref() {
-            by_subject.entry(subject).or_default().push(e);
+            let subject = subject.trim();
+            if !subject.is_empty() {
+                by_subject.entry(subject).or_default().push(e);
+            }
         }
     }
-    let window = Duration::minutes(window_minutes);
+    let window = Duration::try_minutes(window_minutes);
+    let mut by_subject: Vec<_> = by_subject.into_iter().collect();
+    by_subject.sort_by_key(|(subject, _)| *subject);
     for (subject, mut sightings) in by_subject {
         sightings.sort_by_key(|e| e.at);
-        for pair in sightings.windows(2) {
-            let (a, b) = (pair[0], pair[1]);
-            let gap = b.at - a.at;
-            let different_place = match (&a.location, &b.location) {
-                (Some(la), Some(lb)) => !la.trim().eq_ignore_ascii_case(lb.trim()),
-                _ => false,
-            };
-            if !different_place {
-                continue;
-            }
-            let required = travel_minutes(a, b, mph);
-            let gap_minutes = gap.num_minutes();
-            let window_hit = gap < window;
-            let travel_hit = required.is_some_and(|need| gap_minutes < need);
-            if window_hit || travel_hit {
-                let confidence = match required {
-                    Some(need) if gap_minutes * 2 < need => Confidence::High,
-                    _ => Confidence::Medium,
+        for (i, &a) in sightings.iter().enumerate() {
+            for &b in &sightings[i + 1..] {
+                let gap = b.at - a.at;
+                let different_place = match (&a.location, &b.location) {
+                    (Some(la), Some(lb)) => {
+                        let (la, lb) = (la.trim(), lb.trim());
+                        !la.is_empty() && !lb.is_empty() && !la.eq_ignore_ascii_case(lb)
+                    }
+                    _ => false,
                 };
-                conflicts.push(Conflict::ImpossibleTravel {
-                    subject: subject.to_string(),
-                    first: a.clone(),
-                    second: b.clone(),
-                    gap_minutes,
-                    required_minutes: required,
-                    confidence,
-                });
+                if !different_place {
+                    continue;
+                }
+                let required = travel_minutes(a, b, mph);
+                let gap_minutes = gap.num_minutes();
+                let window_hit = match window {
+                    Some(w) => gap < w,
+                    None => window_minutes > 0,
+                };
+                let travel_hit = required.is_some_and(|need| gap_minutes < need);
+                if window_hit || travel_hit {
+                    let confidence = match required {
+                        Some(need) if gap_minutes * 2 < need => Confidence::High,
+                        _ => Confidence::Medium,
+                    };
+                    conflicts.push(Conflict::ImpossibleTravel {
+                        subject: subject.to_string(),
+                        first: a.clone(),
+                        second: b.clone(),
+                        gap_minutes,
+                        required_minutes: required,
+                        confidence,
+                    });
+                }
             }
         }
     }
@@ -176,6 +188,8 @@ pub fn detect_conflicts_at(events: &[Event], window_minutes: i64, mph: f64) -> V
             .or_default()
             .push(e.source.trim());
     }
+    let mut by_desc: Vec<_> = by_desc.into_iter().collect();
+    by_desc.sort_by_key(|(desc, _)| *desc);
     for (desc, sources) in by_desc {
         let mut unique: Vec<&str> = sources.clone();
         unique.sort_unstable();

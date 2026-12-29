@@ -453,3 +453,160 @@ fn non_finite_speed_does_not_produce_zero_minute_drive_estimates() {
         );
     }
 }
+
+#[test]
+fn impossible_travel_is_not_masked_by_unlocated_intermediate_events() {
+    let events = vec![
+        event(
+            "2026-09-18T09:00:00Z",
+            "Debit card used",
+            "bank records",
+            Some("Alex Merren"),
+            Some("Dockside"),
+        ),
+        event(
+            "2026-09-18T09:05:00Z",
+            "Phone call without location tag",
+            "phone records",
+            Some("Alex Merren"),
+            None,
+        ),
+        event(
+            "2026-09-18T09:10:00Z",
+            "Toll booth camera hit",
+            "highway authority",
+            Some("Alex Merren"),
+            Some("Ridgeline Pass"),
+        ),
+    ];
+    let conflicts = detect_conflicts(&events, 30);
+    assert!(
+        conflicts.iter().any(|c| matches!(
+            c,
+            Conflict::ImpossibleTravel { first, second, .. }
+                if first.location.as_deref() == Some("Dockside")
+                    && second.location.as_deref() == Some("Ridgeline Pass")
+        )),
+        "expected Dockside-to-Ridgeline travel conflict despite unlocated middle event, got: {conflicts:?}"
+    );
+}
+
+#[test]
+fn blank_subjects_and_locations_are_not_treated_as_real_places_or_people() {
+    let blank_loc = event(
+        "2026-09-18T09:00:00Z",
+        "First sighting",
+        "s1",
+        Some("Alex Merren"),
+        Some("   "),
+    );
+    let real_loc = event(
+        "2026-09-18T09:05:00Z",
+        "Second sighting",
+        "s2",
+        Some("Alex Merren"),
+        Some("Dockside"),
+    );
+    assert!(
+        detect_conflicts(&[blank_loc, real_loc], 30).is_empty(),
+        "a blank location should be treated as unknown, not a distinct place"
+    );
+
+    let first_blank_subject = event(
+        "2026-09-18T09:00:00Z",
+        "First sighting",
+        "s1",
+        Some(""),
+        Some("Dockside"),
+    );
+    let second_blank_subject = event(
+        "2026-09-18T09:05:00Z",
+        "Second sighting",
+        "s2",
+        Some("   "),
+        Some("Ridgeline Pass"),
+    );
+    assert!(
+        detect_conflicts(&[first_blank_subject, second_blank_subject], 30).is_empty(),
+        "events with blank subjects must not be grouped as the same person"
+    );
+}
+
+#[test]
+fn conflict_output_order_is_deterministic() {
+    let events = vec![
+        event(
+            "2026-09-18T09:00:00Z",
+            "Bravo duplicate",
+            "src-a",
+            Some("Zed"),
+            Some("Loc A"),
+        ),
+        event(
+            "2026-09-18T09:05:00Z",
+            "Bravo duplicate",
+            "src-b",
+            Some("Zed"),
+            Some("Loc B"),
+        ),
+        event(
+            "2026-09-18T10:00:00Z",
+            "Alpha duplicate",
+            "src-c",
+            Some("Amy"),
+            Some("Loc C"),
+        ),
+        event(
+            "2026-09-18T10:05:00Z",
+            "Alpha duplicate",
+            "src-d",
+            Some("Amy"),
+            Some("Loc D"),
+        ),
+    ];
+
+    let first = detect_conflicts(&events, 30);
+    for _ in 0..20 {
+        assert_eq!(detect_conflicts(&events, 30), first);
+    }
+
+    let subjects: Vec<&str> = first
+        .iter()
+        .filter_map(|c| match c {
+            Conflict::ImpossibleTravel { subject, .. } => Some(subject.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(subjects, vec!["Amy", "Zed"]);
+
+    let dupes: Vec<&str> = first
+        .iter()
+        .filter_map(|c| match c {
+            Conflict::DuplicateDescription { description, .. } => Some(description.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dupes, vec!["Alpha duplicate", "Bravo duplicate"]);
+}
+
+#[test]
+fn extreme_window_minutes_does_not_overflow_or_panic() {
+    let events = vec![
+        event(
+            "2026-09-18T09:00:00Z",
+            "Sighting one",
+            "s1",
+            Some("Alex Merren"),
+            Some("Dockside"),
+        ),
+        event(
+            "2026-09-18T09:05:00Z",
+            "Sighting two",
+            "s2",
+            Some("Alex Merren"),
+            Some("Ridgeline Pass"),
+        ),
+    ];
+    assert_eq!(detect_conflicts(&events, i64::MAX).len(), 1);
+    assert!(detect_conflicts(&events, i64::MIN).is_empty());
+}
